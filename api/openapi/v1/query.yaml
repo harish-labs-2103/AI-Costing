@@ -1,0 +1,323 @@
+openapi: 3.1.0
+
+# This file is hand-written and is the source of truth.
+#
+# It is not generated from the Go handlers. Generating it that way makes the
+# contract mutate silently: someone renames a struct field during a refactor,
+# the spec regenerates, the dashboard and every customer integration break, and
+# nothing in the diff looks like an API change. Here, a breaking change is a
+# breaking change in review.
+
+info:
+  title: AI Cost Intelligence — Query API
+  version: "1.0.0"
+  summary: Read-side cost and usage aggregates.
+  description: |
+    Aggregate queries over enriched AI spans.
+
+    **Tenancy.** Every request is scoped to the tenant that owns the API key.
+    There is no tenant parameter; a caller cannot widen or change their scope.
+
+    **Money.** All amounts are integer nanodollars (1e-9 USD) carried as JSON
+    strings. JSON numbers are IEEE-754 doubles in browsers and lose integer
+    precision past 2^53 — about $9,007,199 — which a large tenant's monthly
+    total reaches. `cost_usd` is provided beside it as a fixed-point decimal
+    string for display.
+
+    **Confidence.** Totals are reported alongside `unknown_spans`, the count of
+    calls that could not be priced. A total that hid its own incompleteness
+    would be the number a customer eventually fails to reconcile against their
+    provider invoice.
+
+servers:
+  - url: https://api.aicost.dev
+    description: Hosted
+  - url: http://localhost:8081
+    description: Local development
+
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/costs/summary:
+    get:
+      operationId: getCostSummary
+      summary: Totals for a time range.
+      tags: [costs]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Model'
+        - $ref: '#/components/parameters/Operation'
+        - $ref: '#/components/parameters/Agent'
+        - $ref: '#/components/parameters/Workflow'
+        - $ref: '#/components/parameters/Customer'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/Confidence'
+      responses:
+        '200':
+          description: Totals for the range.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SummaryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/costs/timeseries:
+    get:
+      operationId: getCostTimeseries
+      summary: Cost bucketed over time.
+      tags: [costs]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Granularity'
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Model'
+        - $ref: '#/components/parameters/Operation'
+        - $ref: '#/components/parameters/Agent'
+        - $ref: '#/components/parameters/Workflow'
+        - $ref: '#/components/parameters/Customer'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/Confidence'
+      responses:
+        '200':
+          description: One entry per non-empty bucket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimeseriesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/costs/breakdown:
+    get:
+      operationId: getCostBreakdown
+      summary: Cost grouped by one or more dimensions, most expensive first.
+      tags: [costs]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: group_by
+          in: query
+          required: true
+          description: >
+            Dimensions to group by, repeated or comma-separated. Maximum four.
+            Only these values are accepted; anything else is a 400 rather than
+            being passed through to the query builder.
+          schema:
+            type: array
+            maxItems: 4
+            items:
+              type: string
+              enum: [provider, model, operation, agent, workflow, customer, environment, confidence]
+          style: form
+          explode: true
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Model'
+        - $ref: '#/components/parameters/Operation'
+        - $ref: '#/components/parameters/Agent'
+        - $ref: '#/components/parameters/Workflow'
+        - $ref: '#/components/parameters/Customer'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/Confidence'
+      responses:
+        '200':
+          description: Groups ordered by cost, descending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BreakdownResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        An API key with the `query` scope. Ingest keys are deployed into
+        customer applications and are deliberately not able to read cost data.
+
+  parameters:
+    From:
+      name: from
+      in: query
+      description: Start of the range, inclusive. Defaults to 7 days before `to`.
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: End of the range, exclusive. Defaults to now.
+      schema: { type: string, format: date-time }
+    Granularity:
+      name: granularity
+      in: query
+      description: >
+        Bucket size. `hour` and coarser are answered from the pre-aggregated
+        rollup; the maximum range is 400 days.
+      schema:
+        type: string
+        enum: [hour, day, month]
+        default: day
+    Limit:
+      name: limit
+      in: query
+      description: Maximum groups to return. Clamped to 1000.
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    Provider:
+      name: provider
+      in: query
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Model:
+      name: model
+      in: query
+      description: Filters on the response model — what the provider actually billed for.
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Operation:
+      name: operation
+      in: query
+      schema: { type: array, items: { type: string, enum: [chat, embeddings, text_completion] } }
+      style: form
+      explode: true
+    Agent:
+      name: agent
+      in: query
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Workflow:
+      name: workflow
+      in: query
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Customer:
+      name: customer
+      in: query
+      description: The customer's own end customer, for per-customer cost of goods sold.
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Environment:
+      name: environment
+      in: query
+      schema: { type: array, items: { type: string } }
+      style: form
+      explode: true
+    Confidence:
+      name: confidence
+      in: query
+      schema:
+        type: array
+        items: { type: string, enum: [exact, estimated, incomplete, unknown] }
+      style: form
+      explode: true
+
+  schemas:
+    Totals:
+      type: object
+      required:
+        [spans, input_tokens, output_tokens, cache_read_tokens,
+         cache_write_tokens, cost_nanos, cost_usd, unknown_spans]
+      properties:
+        spans: { type: integer, format: int64 }
+        input_tokens: { type: integer, format: int64, description: Uncached input tokens. }
+        output_tokens: { type: integer, format: int64, description: Completion tokens, reasoning tokens included. }
+        cache_read_tokens: { type: integer, format: int64 }
+        cache_write_tokens: { type: integer, format: int64 }
+        cost_nanos:
+          type: string
+          pattern: '^-?[0-9]+$'
+          description: Integer nanodollars as a string. See the precision note above.
+          examples: ["27440000"]
+        cost_usd:
+          type: string
+          pattern: '^-?[0-9]+\.[0-9]{9}$'
+          description: The same amount as a fixed-point decimal, for display.
+          examples: ["0.027440000"]
+        unknown_spans:
+          type: integer
+          format: int64
+          description: >
+            Calls that could not be priced — no rate card entry, or no usage
+            reported by the provider. Reported beside every total rather than
+            folded into it.
+
+    SummaryResponse:
+      type: object
+      required: [from, to, totals]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        totals: { $ref: '#/components/schemas/Totals' }
+
+    TimeseriesResponse:
+      type: object
+      required: [granularity, buckets]
+      properties:
+        granularity: { type: string, enum: [hour, day, month] }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [start, totals]
+            properties:
+              start: { type: string, format: date-time }
+              totals: { $ref: '#/components/schemas/Totals' }
+
+    BreakdownResponse:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            required: [key, totals]
+            properties:
+              key:
+                type: object
+                additionalProperties: { type: string }
+                description: The grouped dimension values for this row.
+              totals: { $ref: '#/components/schemas/Totals' }
+
+    Problem:
+      type: object
+      description: RFC 7807 problem detail. One error shape for the whole API.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        request_id:
+          type: string
+          description: Quote this when reporting a problem; it is the thread to our logs.
+        errors:
+          type: object
+          additionalProperties: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request is malformed or a parameter is not accepted.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing or invalid API key.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: The key is valid but lacks the required scope.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

@@ -1,0 +1,169 @@
+name: ci
+
+on:
+  push:
+    branches: [main, mvp-costing]
+  pull_request:
+
+# A second push to a PR cancels the first. CI that finishes after the next
+# commit lands is CI nobody reads.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.25"
+
+jobs:
+  # One monorepo, three toolchains. Without path filtering every push runs
+  # everything, and a Python-only change waits on a Next.js build.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      sdk: ${{ steps.filter.outputs.sdk }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            go:
+              - 'cmd/**'
+              - 'internal/**'
+              - 'migrations/**'
+              - 'test/**'
+              - 'api/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.golangci.yml'
+            sdk:
+              - 'sdk/python/**'
+            web:
+              - 'web/**'
+              - 'api/openapi/**'
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l . | grep -v '^vendor/' || true)
+          if [ -n "$unformatted" ]; then
+            echo "::error::not gofmt'd:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: go mod tidy is committed
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: vet
+        run: |
+          go vet ./...
+          go vet -tags=integration ./...
+
+      # The depguard rules in .golangci.yml are the architecture boundaries.
+      # Documented conventions decay; this is what stops the domain packages
+      # from quietly acquiring a database dependency.
+      - name: lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=5m
+
+      - name: test
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+
+      - name: coverage summary
+        run: go tool cover -func=coverage.out | tail -1
+
+  go-integration:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    # Testcontainers starts real ClickHouse and Postgres. Slower than the unit
+    # suite and worth it: a mocked database proves nothing about SQL.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: integration tests
+        run: go test -count=1 -tags=integration -timeout=20m ./internal/storage/... ./test/integration/...
+
+  sdk-python:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported version and the newest. Customers run both, and
+        # the SDK's compatibility promise is the reason this matrix exists.
+        python: ["3.9", "3.13"]
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: mypy
+      - run: pytest -q
+
+      # The compat suite pins the wire format. It is run on its own so a
+      # failure here is unmistakable in the checks list: renaming an attribute
+      # silently zeroes the cost data of every customer still on an old SDK.
+      - name: wire format compatibility
+        run: pytest tests/compat -q
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  # A single required check, so branch protection does not need updating every
+  # time a job is added.
+  ci:
+    if: always()
+    needs: [go, go-integration, sdk-python, web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: verify
+        run: |
+          results='${{ join(needs.*.result, ' ') }}'
+          echo "$results"
+          for r in $results; do
+            if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then exit 1; fi
+          done

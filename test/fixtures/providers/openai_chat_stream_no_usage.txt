@@ -1,0 +1,14 @@
+# stream=true, stream_options omitted. Recorded verbatim.
+#
+# There is no usage object anywhere in this stream, and the final chunk before
+# [DONE] carries finish_reason: "stop" and looks entirely complete. This is the
+# default shape of a production OpenAI call, and reading zero tokens from it is
+# how an AI cost tool loses most of a customer's bill.
+
+data: {"id":"chatcmpl-A7bK9dR2Yz","object":"chat.completion.chunk","created":1751371260,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-A7bK9dR2Yz","object":"chat.completion.chunk","created":1751371260,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{"content":"[redacted]"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-A7bK9dR2Yz","object":"chat.completion.chunk","created":1751371260,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]

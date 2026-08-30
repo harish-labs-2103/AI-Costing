@@ -1,0 +1,35 @@
+{
+  "name": "bedrock ConverseStream trailing metadata event",
+  "description": "Usage arrives only on the final metadata event, in camelCase, and the model id carries a cross-region inference profile prefix that must normalise away before pricing.",
+  "provider": "aws.bedrock",
+  "request_model": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+  "response_model": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+  "region": "us-east-1",
+  "streaming": true,
+  "occurred_at": "2025-07-01T12:00:00Z",
+  "response": {
+    "metadata": {
+      "usage": {"inputTokens": 2048, "outputTokens": 512, "cacheReadInputTokens": 0, "cacheWriteInputTokens": 0},
+      "metrics": {"latencyMs": 1840}
+    }
+  },
+  "price": {
+    "id": "bedrock-claude-sonnet-4-us-east-1",
+    "source": "aws.amazon.com/bedrock/pricing 2025-05-14",
+    "effective_from": "2025-05-14T00:00:00Z",
+    "rates_usd_per_million": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30}
+  },
+  "expect": {
+    "usage": {
+      "input_tokens": 2048,
+      "output_tokens": 512,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": 0,
+      "source": "reported"
+    },
+    "cost_nanos_by_class": {"input": 6144000, "output": 7680000},
+    "total_nanos": 13824000,
+    "confidence": "exact"
+  }
+}

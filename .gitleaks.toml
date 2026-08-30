@@ -1,0 +1,27 @@
+title = "aicost"
+
+[extend]
+useDefault = true
+
+# The repository ships development credentials on purpose: the local stack has
+# to work with one command, and `SeedDevTenant` refuses to run outside a
+# development environment. Allowlisting them keeps a real leak from being lost
+# among known-fake matches.
+[[rules]]
+id = "aicost-dev-keys"
+description = "Known development credentials"
+regex = '''dev-(ingest|query)-key'''
+[rules.allowlist]
+regexes = ['''dev-(ingest|query)-key''']
+
+[allowlist]
+description = "Development fixtures and documentation"
+paths = [
+  '''deploy/compose/docker-compose\.dev\.yml''',
+  '''docs/local-development\.md''',
+  '''web/\.env\.example''',
+  '''scripts/seed-spans\.sh''',
+  '''test/fixtures/providers/.*''',
+  '''internal/cost/testdata/.*''',
+  '''sdk/python/tests/.*''',
+]

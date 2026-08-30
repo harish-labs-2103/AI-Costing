@@ -1,0 +1,44 @@
+# Binaries
+/bin/
+*.exe
+
+# Test and coverage output
+coverage.out
+*.test
+
+# Go workspace
+go.work
+go.work.sum
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# next-env.d.ts is deliberately NOT ignored. It is what supplies the JSX and
+# Next module types, and without it `npm run typecheck` fails on a fresh clone
+# until someone has run a build.
+
+# Local environment. Never commit a key, not even a development one: a seeded
+# credential that reaches a real deployment is a permanent backdoor.
+.env
+.env.local
+.env.*.local
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,28 @@
+{
+  "name": "openai streaming chat completion without include_usage",
+  "description": "The default streaming case. No usage object anywhere in the stream. This must price as unknown, never as zero — streaming is the production default, so treating it as free loses most of the bill.",
+  "provider": "openai",
+  "request_model": "gpt-4o",
+  "response_model": "gpt-4o-2024-08-06",
+  "region": "",
+  "streaming": true,
+  "occurred_at": "2025-07-01T10:05:00Z",
+  "response": {
+    "id": "chatcmpl-9xR2sU",
+    "object": "chat.completion.chunk",
+    "model": "gpt-4o-2024-08-06",
+    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    "usage": null
+  },
+  "price": {
+    "id": "openai-gpt-4o-2024-08-06",
+    "source": "openai.com/api/pricing 2024-08-06",
+    "effective_from": "2024-08-06T00:00:00Z",
+    "rates_usd_per_million": {"input": 2.50, "output": 10.00, "cache_read": 1.25}
+  },
+  "expect": {
+    "usage_absent": true,
+    "total_nanos": 0,
+    "confidence": "unknown"
+  }
+}

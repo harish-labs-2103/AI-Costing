@@ -1,0 +1,85 @@
+name: security-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly. Most vulnerabilities are disclosed against dependencies we are
+    # not changing, so a scan that only runs on push never finds them.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  go-vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+      # govulncheck reports only vulnerabilities in code paths actually
+      # reachable from our binaries, so its output stays small enough to act on.
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: govulncheck ./...
+
+  python-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pip-audit
+      - run: pip install -e .
+      - run: pip-audit --strict
+
+  npm-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm audit --audit-level=high
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The repository ships development credentials by design
+      # (dev-ingest-key, dev-query-key). They are allowlisted in .gitleaks.toml
+      # so that a real leak is not lost in the noise of the fake ones.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  containers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [enricher, apiserver, migrate]
+    steps:
+      - uses: actions/checkout@v4
+      - name: build image
+        run: docker build -f deploy/docker/${{ matrix.service }}.Dockerfile -t aicost-${{ matrix.service }}:scan .
+      - uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: aicost-${{ matrix.service }}:scan
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true

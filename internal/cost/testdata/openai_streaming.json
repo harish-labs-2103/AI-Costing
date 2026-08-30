@@ -1,0 +1,42 @@
+{
+  "name": "openai streaming chat completion with include_usage and prompt caching",
+  "description": "The usage object only exists because stream_options.include_usage was set. prompt_tokens is the whole prompt including the 10240 cached tokens, so the full-rate input is 1760.",
+  "provider": "openai",
+  "request_model": "gpt-4o",
+  "response_model": "gpt-4o-2024-08-06",
+  "region": "",
+  "streaming": true,
+  "occurred_at": "2025-07-01T10:00:00Z",
+  "response": {
+    "id": "chatcmpl-9xR2sT",
+    "object": "chat.completion.chunk",
+    "model": "gpt-4o-2024-08-06",
+    "choices": [],
+    "usage": {
+      "prompt_tokens": 12000,
+      "completion_tokens": 1024,
+      "total_tokens": 13024,
+      "prompt_tokens_details": {"cached_tokens": 10240, "audio_tokens": 0},
+      "completion_tokens_details": {"reasoning_tokens": 0, "audio_tokens": 0}
+    }
+  },
+  "price": {
+    "id": "openai-gpt-4o-2024-08-06",
+    "source": "openai.com/api/pricing 2024-08-06",
+    "effective_from": "2024-08-06T00:00:00Z",
+    "rates_usd_per_million": {"input": 2.50, "output": 10.00, "cache_read": 1.25}
+  },
+  "expect": {
+    "usage": {
+      "input_tokens": 1760,
+      "output_tokens": 1024,
+      "cache_read_tokens": 10240,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": 0,
+      "source": "reported"
+    },
+    "cost_nanos_by_class": {"input": 4400000, "output": 10240000, "cache_read": 12800000},
+    "total_nanos": 27440000,
+    "confidence": "exact"
+  }
+}

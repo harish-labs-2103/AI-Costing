@@ -1,0 +1,133 @@
+# Documented conventions decay; enforced ones do not.
+#
+# The important rules here are the depguard boundaries. Everything else is
+# ordinary hygiene, and the exclusions exist so that hygiene never becomes a
+# reason to ignore the boundary failures.
+
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - integration
+
+linters:
+  default: standard
+
+  enable:
+    - depguard        # the architecture rules below
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - errorlint       # %w and errors.Is, not string comparison
+    - goconst
+    - gocritic
+    - misspell
+    - nilerr
+    - noctx
+    - prealloc
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+    - unparam
+    - wastedassign
+
+  settings:
+    depguard:
+      rules:
+        # The domain must not know that storage, transport or configuration
+        # exist. This is what keeps internal/cost auditable: the calculator can
+        # be run against a recorded provider payload with no database, and
+        # nobody can quietly make cost depend on a connection.
+        domain-is-pure:
+          files:
+            - "**/internal/span/**"
+            - "**/internal/pricing/**"
+            - "**/internal/cost/**"
+            - "**/internal/attribution/**"
+          deny:
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/storage"
+              desc: "domain packages must not import storage; declare an interface and let storage implement it"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/enricher"
+              desc: "domain packages must not import services"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/query"
+              desc: "domain packages must not import services"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/httpx"
+              desc: "domain packages must not import transport"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/config"
+              desc: "domain packages take their dependencies through constructors, not from config"
+            - pkg: "database/sql"
+              desc: "the domain does not talk to a database"
+            - pkg: "net/http"
+              desc: "the domain does not talk HTTP"
+
+        # No service package may import another. When gateway and reconcile
+        # arrive, this is the rule that stops them growing into one another.
+        services-do-not-couple:
+          files:
+            - "**/internal/enricher/**"
+          deny:
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/query"
+              desc: "the write path must not depend on the read path"
+
+        read-path-stays-read-only:
+          files:
+            - "**/internal/query/**"
+          deny:
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/enricher"
+              desc: "the read path must not depend on the write path"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/storage"
+              desc: "declare a Reader interface here and let storage implement it"
+
+        # Storage implements interfaces declared by its consumers, so importing
+        # pricing, query and httpx is expected and correct. What it must never
+        # do is reach sideways into another store.
+        storage-does-not-cross-stores:
+          files:
+            - "**/internal/storage/clickhouse/**"
+          deny:
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/storage/postgres"
+              desc: "stores must not call each other; compose them in cmd/"
+
+    revive:
+      rules:
+        - name: exported
+          # Constants here live in documented blocks — Provider, TokenClass,
+          # Dimension — where the block comment explains the set and a
+          # per-constant repetition of the name would add noise, not meaning.
+          # Functions, types and variables still require their own comment.
+          arguments: ["disableChecksOnConstants"]
+        - name: package-comments
+        - name: error-strings
+        - name: context-as-argument
+        - name: indent-error-flow
+
+    goconst:
+      min-len: 3
+      min-occurrences: 4
+
+    gocritic:
+      enabled-tags: [diagnostic, style, performance]
+      disabled-checks:
+        - whyNoLint
+        - hugeParam       # domain values are passed by value on purpose
+
+  exclusions:
+    rules:
+      # Tests say what they mean; a magic number in an assertion is the point.
+      - path: "_test\\.go"
+        linters: [goconst, gocritic, unparam, errcheck, prealloc, noctx]
+
+      # main.go wiring reads config and constructs dependencies.
+      - path: "cmd/.*/main\\.go"
+        linters: [gocritic]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/harish-labs-2103/AI-Costing

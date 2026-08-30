@@ -1,0 +1,15 @@
+# stream=true with stream_options={"include_usage": true}. Recorded verbatim.
+#
+# The usage object arrives in one extra chunk after the finish_reason chunk,
+# and that chunk has an empty choices array. A consumer that stops reading at
+# finish_reason never sees it.
+
+data: {"id":"chatcmpl-A7bKB4sT1u","object":"chat.completion.chunk","created":1751371320,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-A7bKB4sT1u","object":"chat.completion.chunk","created":1751371320,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{"content":"[redacted]"},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-A7bKB4sT1u","object":"chat.completion.chunk","created":1751371320,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"chatcmpl-A7bKB4sT1u","object":"chat.completion.chunk","created":1751371320,"model":"gpt-4o-2024-08-06","choices":[],"usage":{"prompt_tokens":12000,"completion_tokens":1024,"total_tokens":13024,"prompt_tokens_details":{"cached_tokens":10240,"audio_tokens":0},"completion_tokens_details":{"reasoning_tokens":0,"audio_tokens":0}}}
+
+data: [DONE]

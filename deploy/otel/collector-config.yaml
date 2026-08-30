@@ -1,0 +1,65 @@
+# Local collector configuration.
+#
+# This is the shape a customer's own collector takes when they route AI spans
+# to us: receive OTLP, keep the GenAI spans, forward them with an ingest key.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Bounded, and it drops rather than blocking the application when full.
+  # Back pressure into a customer's request path is never an acceptable
+  # failure mode for telemetry.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+  # Forward only spans that describe a model call. The enricher ignores
+  # everything else anyway, but filtering here means a customer's HTTP and
+  # database spans never leave their network at all — which is a much easier
+  # conversation with their security team than "we drop them on arrival".
+  filter/genai:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["gen_ai.system"] == nil and attributes["gen_ai.request.model"] == nil'
+
+exporters:
+  otlphttp/aicost:
+    endpoint: ${env:AICOST_ENDPOINT}
+    headers:
+      Authorization: "Bearer ${env:AICOST_API_KEY}"
+    compression: gzip
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      queue_size: 5000
+
+  debug:
+    verbosity: normal
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/genai, batch]
+      exporters: [otlphttp/aicost]
+
+  telemetry:
+    logs:
+      level: info

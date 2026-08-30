@@ -1,0 +1,47 @@
+{
+  "name": "anthropic messages with cache write and cache read",
+  "description": "input_tokens excludes both cache classes, unlike OpenAI. Subtracting cache reads here under-bills; all four classes are additive.",
+  "provider": "anthropic",
+  "request_model": "claude-sonnet-4-20250514",
+  "response_model": "claude-sonnet-4-20250514",
+  "region": "",
+  "streaming": false,
+  "occurred_at": "2025-07-01T11:00:00Z",
+  "response": {
+    "id": "msg_01ABC",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-4-20250514",
+    "stop_reason": "end_turn",
+    "usage": {
+      "input_tokens": 350,
+      "output_tokens": 1200,
+      "cache_creation_input_tokens": 8000,
+      "cache_read_input_tokens": 24000
+    }
+  },
+  "price": {
+    "id": "anthropic-claude-sonnet-4",
+    "source": "anthropic.com/pricing 2025-05-14",
+    "effective_from": "2025-05-14T00:00:00Z",
+    "rates_usd_per_million": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30}
+  },
+  "expect": {
+    "usage": {
+      "input_tokens": 350,
+      "output_tokens": 1200,
+      "cache_read_tokens": 24000,
+      "cache_write_tokens": 8000,
+      "reasoning_tokens": 0,
+      "source": "reported"
+    },
+    "cost_nanos_by_class": {
+      "input": 1050000,
+      "output": 18000000,
+      "cache_write": 30000000,
+      "cache_read": 7200000
+    },
+    "total_nanos": 56250000,
+    "confidence": "exact"
+  }
+}

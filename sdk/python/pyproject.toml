@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aicost"
+dynamic = ["version"]
+description = "Cost attribution for AI applications. OpenTelemetry-native."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [{ name = "AI Cost Intelligence" }]
+keywords = ["opentelemetry", "llm", "cost", "observability", "finops"]
+
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Monitoring",
+]
+
+# Deliberately thin. This library is installed into customer applications
+# alongside their own pinned dependency tree; every requirement here is a
+# potential version conflict that blocks an upgrade, and a cost SDK is never
+# worth breaking someone's build over.
+dependencies = [
+  "opentelemetry-api>=1.20,<2",
+  "opentelemetry-sdk>=1.20,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.20,<2",
+]
+
+[project.optional-dependencies]
+openai = ["openai>=1.0"]
+anthropic = ["anthropic>=0.30"]
+dev = ["pytest>=7.4", "pytest-asyncio>=0.23", "mypy>=1.8", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/harish-labs-2103/AI-Costing"
+Changelog = "https://github.com/harish-labs-2103/AI-Costing/blob/main/sdk/python/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/aicost/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aicost"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+# The rule set is explicit rather than inherited. A lint config that depends on
+# the tool's defaults changes meaning when the tool is upgraded, and a CI job
+# that starts failing on a release nobody asked for gets disabled.
+[tool.ruff.lint]
+select = [
+  "E",    # pycodestyle
+  "F",    # pyflakes
+  "W",    # warnings
+  "I",    # import order
+  "B",    # bugbear
+  "C4",   # comprehensions
+  "SIM",  # simplify
+  "BLE",  # blind except - deliberate here, and each one is annotated
+  "RUF",
+]
+ignore = [
+  "E501",    # line length belongs to the formatter
+  "RUF022",  # __all__ is ordered for reading, not alphabetically
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Nesting scopes is the behaviour under test, not an accident.
+"tests/*" = ["SIM117", "B017"]
+
+[tool.mypy]
+# No python_version pin: recent mypy refuses to target 3.9, while the package
+# still supports it at runtime. The 3.9 guarantee is held by the CI test
+# matrix, which actually runs the suite there.
+strict = true
+files = ["src/aicost"]

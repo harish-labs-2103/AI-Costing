@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+// The rate card contract.
+//
+// Effective-dated and append-only: a provider price change is a new period,
+// never an edit to an existing one. Mutating a rate in place silently rewrites
+// the cost of every span already invoiced, and the recomputed total stops
+// matching the PDF the customer paid.
+package aicost.v1;
+
+option go_package = "github.com/harish-labs-2103/AI-Costing/api/gen/aicost/v1;aicostv1";
+
+import "google/protobuf/timestamp.proto";
+
+// TokenClass is a separately billed category. A single "price per token"
+// cannot express any real rate card: cached reads, cache writes and
+// completions bill at different multiples of the input rate.
+enum TokenClass {
+  TOKEN_CLASS_UNSPECIFIED = 0;
+  TOKEN_CLASS_INPUT = 1;
+  TOKEN_CLASS_OUTPUT = 2;
+  TOKEN_CLASS_CACHE_READ = 3;
+  TOKEN_CLASS_CACHE_WRITE = 4;
+}
+
+// Price is one effective-dated rate card entry.
+//
+// The interval is half-open: [effective_from, effective_to). An unset
+// effective_to means "still current". Half-open avoids the double match that
+// closed intervals produce at the instant a price changes.
+message Price {
+  string id = 1;
+
+  string provider = 2;
+  string model = 3;
+
+  // region is empty for globally-priced providers. Bedrock and Azure charge
+  // differently for the same model by region, so it is part of the key.
+  string region = 4;
+
+  // rate_nanos_per_million_tokens, keyed by token class name.
+  //
+  // Integers. Money in this system is never a float: a rate card of $0.075 per
+  // million summed over a hundred million spans is exactly where float drift
+  // becomes a cent of unexplained variance per tenant per day, and
+  // "unexplained" is what this product exists to eliminate.
+  map<string, int64> rate_nanos_per_million_tokens = 5;
+
+  string currency = 6;
+
+  google.protobuf.Timestamp effective_from = 7;
+  google.protobuf.Timestamp effective_to = 8;
+
+  // source is provenance: the published page or signed contract this rate came
+  // from.
+  string source = 9;
+}
+
+message RateCard {
+  repeated Price prices = 1;
+  google.protobuf.Timestamp generated_at = 2;
+}

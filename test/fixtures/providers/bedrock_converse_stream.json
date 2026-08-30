@@ -1,0 +1,21 @@
+{
+  "_note": "Bedrock ConverseStream, event sequence flattened into one document for the fixture. camelCase field names, and usage only on the trailing metadata event.",
+  "events": [
+    {"messageStart": {"role": "assistant"}},
+    {"contentBlockDelta": {"delta": {"text": "[redacted]"}, "contentBlockIndex": 0}},
+    {"contentBlockStop": {"contentBlockIndex": 0}},
+    {"messageStop": {"stopReason": "end_turn"}},
+    {
+      "metadata": {
+        "usage": {
+          "inputTokens": 2048,
+          "outputTokens": 512,
+          "totalTokens": 2560,
+          "cacheReadInputTokens": 0,
+          "cacheWriteInputTokens": 0
+        },
+        "metrics": {"latencyMs": 1840}
+      }
+    }
+  ]
+}

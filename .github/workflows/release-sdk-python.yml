@@ -1,0 +1,66 @@
+name: release-sdk-python
+
+# The SDK releases independently of the services. Customers pin it and cannot
+# be forced to upgrade, so its version, its changelog and its release cadence
+# are its own.
+on:
+  push:
+    tags:
+      - "sdk-python-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install build hatchling
+
+      # The tag and the package version must agree. A wheel published under a
+      # version nobody tagged is unreproducible from the repository.
+      - name: tag matches _version.py
+        run: |
+          tag="${GITHUB_REF_NAME#sdk-python-v}"
+          pkg=$(python -c "import re,pathlib; print(re.search(r'__version__ = \"([^\"]+)\"', pathlib.Path('src/aicost/_version.py').read_text()).group(1))")
+          echo "tag=$tag package=$pkg"
+          [ "$tag" = "$pkg" ] || { echo "::error::tag $tag does not match __version__ $pkg"; exit 1; }
+
+      - run: pip install -e ".[dev]"
+
+      # Never publish an SDK whose wire format has drifted. This is the last
+      # gate before a version customers will run for years leaves the building.
+      - name: wire format compatibility
+        run: pytest tests/compat -q
+
+      - run: pytest -q
+
+      - run: python -m build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: sdk/python/dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Trusted publishing. No long-lived PyPI token in repository secrets —
+      # a leaked one lets an attacker ship a release to every customer.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

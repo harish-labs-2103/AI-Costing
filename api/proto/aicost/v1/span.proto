@@ -1,0 +1,139 @@
+syntax = "proto3";
+
+// The internal span envelope: what the enricher produces and what will travel
+// over the stream boundary when the pipeline becomes asynchronous.
+//
+// This is a contract, not a mirror of the Go structs. It is hand-written and
+// generates code, never the reverse — spans emitted by an 18-month-old SDK
+// must still enrich correctly, and a wire format derived automatically from
+// today's structs would break that on the first refactor.
+//
+// Compatibility rules for this file:
+//   - Field numbers are never reused and never renumbered.
+//   - Removing a field means reserving its number, not deleting the line.
+//   - New fields are optional and mean the same thing when absent as they did
+//     before the field existed.
+package aicost.v1;
+
+option go_package = "github.com/harish-labs-2103/AI-Costing/api/gen/aicost/v1;aicostv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Provider mirrors the OpenTelemetry gen_ai.system values.
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_OPENAI = 1;
+  PROVIDER_ANTHROPIC = 2;
+  PROVIDER_BEDROCK = 3;
+  PROVIDER_AZURE_OPENAI = 4;
+  PROVIDER_GEMINI = 5;
+}
+
+enum Operation {
+  OPERATION_UNSPECIFIED = 0;
+  OPERATION_CHAT = 1;
+  OPERATION_EMBEDDINGS = 2;
+  OPERATION_TEXT_COMPLETION = 3;
+}
+
+// UsageSource distinguishes "zero tokens" from "the provider told us nothing".
+// Collapsing the two is how a streaming-heavy workload silently reports as
+// free.
+enum UsageSource {
+  USAGE_SOURCE_UNSPECIFIED = 0;
+  USAGE_SOURCE_REPORTED = 1;
+  USAGE_SOURCE_ESTIMATED = 2;
+  USAGE_SOURCE_ABSENT = 3;
+}
+
+// Usage is normalised token accounting.
+//
+// input_tokens excludes cache reads and cache writes for every provider, even
+// though OpenAI's prompt_tokens includes them and Anthropic's input_tokens
+// does not. Normalisation happens before this message is built so that no
+// consumer needs a provider conditional.
+message Usage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 cache_read_tokens = 3;
+  int64 cache_write_tokens = 4;
+
+  // reasoning_tokens is a subset of output_tokens, not an addition to it.
+  int64 reasoning_tokens = 5;
+
+  UsageSource source = 6;
+}
+
+// Attribution is ownership: whose cost this is.
+message Attribution {
+  string tenant_id = 1;
+  string agent_id = 2;
+  string workflow_id = 3;
+  string run_id = 4;
+  string customer_id = 5;
+  string environment = 6;
+  string feature = 7;
+
+  // user_id arrives already hashed by the SDK. Raw end-user identity never
+  // crosses this boundary.
+  string user_id = 8;
+
+  map<string, string> labels = 9;
+}
+
+// Cost is money in nanodollars (1e-9 USD), always integer.
+message Cost {
+  int64 total_nanos = 1;
+  map<string, int64> by_class_nanos = 2;
+  string currency = 3;
+
+  // confidence: exact | estimated | incomplete | unknown.
+  string confidence = 4;
+
+  // price_id and price_source pin the exact rate card row used, so a disputed
+  // line item is traceable months later.
+  string price_id = 5;
+  string price_source = 6;
+
+  repeated string unpriced_classes = 7;
+}
+
+// Span is one enriched model invocation.
+message Span {
+  string trace_id = 1;
+  string span_id = 2;
+  string parent_span_id = 3;
+  string name = 4;
+
+  google.protobuf.Timestamp start_time = 5;
+  google.protobuf.Timestamp end_time = 6;
+
+  Provider provider = 7;
+  Operation operation = 8;
+
+  // request_model is what the caller asked for; response_model is what the
+  // provider served and billed. Pricing resolves against response_model.
+  string request_model = 9;
+  string response_model = 10;
+
+  string region = 11;
+  bool streaming = 12;
+
+  // status: unset | ok | error. A failed call can still cost money.
+  string status = 13;
+
+  Usage usage = 14;
+  Attribution attribution = 15;
+  Cost cost = 16;
+
+  map<string, string> attributes = 17;
+
+  google.protobuf.Timestamp enriched_at = 18;
+  int64 rate_card_age_ms = 19;
+  uint32 schema_version = 20;
+}
+
+// SpanBatch is the unit that crosses the stream boundary.
+message SpanBatch {
+  repeated Span spans = 1;
+}
