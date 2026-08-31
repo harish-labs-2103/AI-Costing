@@ -14,7 +14,10 @@ import (
 	"github.com/harish-labs-2103/AI-Costing/internal/config"
 	"github.com/harish-labs-2103/AI-Costing/internal/httpx"
 	"github.com/harish-labs-2103/AI-Costing/internal/observability"
+	"github.com/harish-labs-2103/AI-Costing/internal/pricing"
 	"github.com/harish-labs-2103/AI-Costing/internal/query"
+	"github.com/harish-labs-2103/AI-Costing/internal/ratecard"
+	"github.com/harish-labs-2103/AI-Costing/internal/score"
 	"github.com/harish-labs-2103/AI-Costing/internal/storage/clickhouse"
 	"github.com/harish-labs-2103/AI-Costing/internal/storage/postgres"
 )
@@ -62,24 +65,42 @@ func run(configPath string) error {
 	}
 	defer func() { _ = ch.Close() }()
 
-	auth := postgres.NewTenantStore(pg)
-	handler := query.NewHandler(query.NewService(ch), log)
+	go observability.ServeMetrics(ctx, cfg.Telemetry.MetricsAddr, metrics, log)
 
-	// Query routes are authenticated as a group. Registering the middleware
-	// per route is how one new endpoint eventually ships without it.
+	auth := postgres.NewTenantStore(pg)
+
+	// The rate card is loaded here too: the admin surface refreshes it after a
+	// write so a corrected price takes effect immediately rather than at the
+	// next TTL.
+	cache := pricing.NewCache(postgres.NewPriceRepository(pg), cfg.Pricing.RefreshInterval.D(), log)
+	if err := cache.Refresh(ctx); err != nil {
+		return fmt.Errorf("initial rate card load: %w", err)
+	}
+	go cache.Run(ctx)
+
+	// Routes are authenticated as a group, per scope. Registering the
+	// middleware per route is how one new endpoint eventually ships without it.
 	queryMux := http.NewServeMux()
-	handler.Routes(queryMux)
+	query.NewHandler(query.NewService(ch), log).Routes(queryMux)
+	score.NewHandler(score.NewService(ch, log), log).QueryRoutes(queryMux)
+
+	adminMux := http.NewServeMux()
+	ratecard.NewHandler(ratecard.NewService(postgres.NewPriceRepository(pg), cache), log).Routes(adminMux)
 
 	mux := http.NewServeMux()
-	mux.Handle("/v1/costs/", httpx.Chain(queryMux,
-		httpx.Authenticate(auth, httpx.ScopeQuery, log),
+	readable := httpx.Chain(queryMux, httpx.Authenticate(auth, httpx.ScopeQuery, log))
+	mux.Handle("/v1/costs/", readable)
+	mux.Handle("/v1/quality/", readable)
+	// Rate card writes need an admin key: an ingest key is deployed into
+	// customer applications, and repricing is not something those should do.
+	mux.Handle("/v1/pricing", httpx.Chain(adminMux,
+		httpx.Authenticate(auth, httpx.ScopeAdmin, log),
 	))
 	mux.HandleFunc("GET /healthz", httpx.Live())
 	mux.HandleFunc("GET /readyz", httpx.Ready(
 		httpx.Check{Name: "clickhouse", Probe: ch.Ping},
 		httpx.Check{Name: "postgres", Probe: pg.Ping},
 	))
-	mux.Handle("GET /metrics", metrics.Handler())
 
 	root := httpx.Chain(mux,
 		httpx.RequestID(),

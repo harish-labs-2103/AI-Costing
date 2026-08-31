@@ -11,7 +11,7 @@ aggregate query can answer it in milliseconds.
 ```bash
 make dev     # whole stack: ClickHouse, Postgres, both services, collector, dashboard
 make seed    # a few dozen spans
-open http://localhost:3000
+open http://localhost:13000
 ```
 
 ---
@@ -84,6 +84,57 @@ calculator has no provider conditionals:
 
 Each of these has cost someone real money somewhere. Each has a fixture.
 
+## Bringing your own models and your own quality signal
+
+**Any model, priced your way.** A model this platform has no rate for — a
+fine-tune, a self-hosted Llama, an internal gateway — is still stored with its
+tokens, and you publish its rate yourself:
+
+```bash
+curl -X POST http://localhost:18081/v1/pricing \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"provider":"acme-internal","model":"llama-3-70b-finetuned",
+       "rates_usd_per_million":{"input":"0.35","output":"0.90"},
+       "source":"internal GPU cost model v3"}'
+```
+
+Rates are decimal **strings**: `"0.075"` through a float is 74999999.99999999
+nanodollars, and the number you type has to be the number on the invoice.
+A price you publish applies to your tenant and shadows the published rate card;
+it is never visible to anyone else.
+
+**Quality beside cost.** Two shapes, because evaluation is sometimes
+synchronous and usually is not:
+
+```python
+# in-request: a check that already knows its verdict
+aicost.score("schema_valid", is_valid(answer), source=aicost.HEURISTIC)
+
+# afterwards: a judge, a human, a nightly suite
+aicost.record([
+    aicost.Score(trace_id=t, span_id=s, name="helpfulness", value=0.82, source=aicost.MODEL),
+    aicost.Score(trace_id=t, name="user_rating", value=5, source=aicost.HUMAN),  # a whole run
+])
+```
+
+Then ask the question a model switch actually turns on:
+
+```
+GET /v1/quality/breakdown?name=helpfulness&group_by=model
+
+  model                    scored   mean        cost   $ / quality point
+  gpt-4o-mini-2024-07-18       20  0.718 $  0.007132        $0.00049664
+  claude-sonnet-4-20250514     33  0.879 $  0.472857        $0.01630822
+  gpt-4o-2024-08-06            20  0.853 $  0.364899        $0.02137786
+```
+
+Scores live in their own table because they arrive *after* the span — an
+analytical store does not update rows. Re-running a judge corrects its verdict
+rather than adding a second one that would drag the average.
+
+**No SDK required.** Everything above is reachable over plain OTLP and HTTP.
+The SDK is a convenience.
+
 ## Working here
 
 ```bash
@@ -93,7 +144,8 @@ make sdk-test          # Python SDK, including the wire-format compat suite.
 make check             # what CI runs.
 ```
 
-Read [docs/local-development.md](docs/local-development.md) first. The
+Read [docs/local-development.md](docs/local-development.md) first, and
+[docs/production-pm2.md](docs/production-pm2.md) when deploying to a host. The
 [repository structure](../repository-structure.md) document defines the package
 boundaries; `depguard` in `.golangci.yml` enforces them, because documented
 conventions decay and enforced ones do not.

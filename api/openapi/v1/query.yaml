@@ -24,6 +24,16 @@ info:
     total reaches. `cost_usd` is provided beside it as a fixed-point decimal
     string for display.
 
+    **Quality.** `/v1/quality/*` reports cost and a quality score side by side.
+    Scores are posted to the ingest service — inline on a span for a check that
+    runs in-request, or to `POST /v1/scores` for anything asynchronous such as
+    an LLM judge or a human rating.
+
+    **Custom models.** `POST /v1/pricing` (admin scope) publishes a rate for a
+    model this platform does not know: a fine-tune, a self-hosted deployment,
+    or a negotiated enterprise rate. Prices posted by a tenant apply to that
+    tenant only and shadow the published rate card.
+
     **Confidence.** Totals are reported alongside `unknown_spans`, the count of
     calls that could not be priced. A total that hid its own incompleteness
     would be the number a customer eventually fails to reconcile against their
@@ -32,7 +42,7 @@ info:
 servers:
   - url: https://api.aicost.dev
     description: Hosted
-  - url: http://localhost:8081
+  - url: http://localhost:18081
     description: Local development
 
 security:
@@ -91,6 +101,115 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /v1/quality/breakdown:
+    get:
+      operationId: getQualityBreakdown
+      summary: Cost and quality side by side, grouped by a dimension.
+      description: >
+        Answers the question a model switch turns on: what a unit of quality
+        costs on each model. `cost_per_point_*` is omitted rather than sent as
+        zero or infinity when the mean score is not positive — that is a
+        question the data cannot answer, and a number invites sorting by it.
+      tags: [quality]
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: >
+            Which score to report. Required: averaging a 0..1 helpfulness
+            together with a 1..5 user rating produces a number that means
+            nothing.
+          schema: { type: string }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [model, provider, agent, workflow, customer, environment]
+            default: model
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Groups ordered by cost, descending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QualityResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/quality/names:
+    get:
+      operationId: getScoreNames
+      summary: The score names this tenant has recorded.
+      tags: [quality]
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Names, sorted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [names]
+                properties:
+                  names: { type: array, items: { type: string } }
+
+  /v1/pricing:
+    get:
+      operationId: listPrices
+      summary: The tenant's rate card overrides and the published rows they shadow.
+      tags: [pricing]
+      responses:
+        '200':
+          description: Prices, tenant overrides included.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [prices]
+                properties:
+                  prices:
+                    type: array
+                    items: { $ref: '#/components/schemas/Price' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createPrice
+      summary: Publish a rate for a model, for this tenant only.
+      description: >
+        Opens a new effective period and closes whatever was open for the same
+        model, so the two meet without overlapping. The tenant comes from the
+        API key; there is no tenant field, because a caller who could name one
+        could reprice another customer's spend.
+
+
+        Use it for a model this platform has no published rate for — a
+        fine-tune, a self-hosted deployment, an internal gateway — or to
+        override a published rate with a negotiated one.
+      tags: [pricing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewPrice' }
+      responses:
+        '201':
+          description: The price that was created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Price' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: A price already covers part of that period for this model.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/costs/breakdown:
     get:
       operationId: getCostBreakdown
@@ -138,8 +257,9 @@ components:
       type: http
       scheme: bearer
       description: >
-        An API key with the `query` scope. Ingest keys are deployed into
-        customer applications and are deliberately not able to read cost data.
+        An API key. `query` reads costs and quality; `admin` additionally
+        manages the rate card. Ingest keys are deployed into customer
+        applications and are deliberately able to do neither.
 
   parameters:
     From:
@@ -287,6 +407,90 @@ components:
                 additionalProperties: { type: string }
                 description: The grouped dimension values for this row.
               totals: { $ref: '#/components/schemas/Totals' }
+
+    QualityResponse:
+      type: object
+      required: [name, group_by, groups]
+      properties:
+        name: { type: string }
+        group_by: { type: string }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [key, scored_spans, mean_score, cost_nanos, cost_usd]
+            properties:
+              key: { type: string }
+              scored_spans: { type: integer, format: int64 }
+              mean_score: { type: number }
+              min_score: { type: number }
+              max_score: { type: number }
+              cost_nanos: { type: string, pattern: '^-?[0-9]+$' }
+              cost_usd: { type: string }
+              input_tokens: { type: integer, format: int64 }
+              output_tokens: { type: integer, format: int64 }
+              cost_per_point_nanos:
+                type: string
+                description: >
+                  Cost per point of quality. Absent when the mean score is not
+                  positive.
+              cost_per_point_usd: { type: string }
+
+    NewPrice:
+      type: object
+      required: [provider, model, rates_usd_per_million]
+      properties:
+        provider:
+          type: string
+          description: >
+            A built-in provider (openai, anthropic, aws.bedrock, ...) or your
+            own name for a self-hosted host. Custom names are lowercased and
+            limited to letters, digits, dot, dash and underscore.
+          examples: ["acme-internal"]
+        model: { type: string, examples: ["llama-3-70b-finetuned"] }
+        region:
+          type: string
+          description: Leave empty unless the rate differs by region, as it does on Bedrock and Azure.
+        rates_usd_per_million:
+          type: object
+          description: >
+            Dollars per million tokens, as decimal *strings*, keyed by token
+            class. Strings because this is where a rate enters the system:
+            decoding "0.075" as a float and multiplying gives
+            74999999.99999999 nanodollars, and the number you type must be the
+            number on the invoice. More than nine decimal places is rejected
+            rather than rounded. An input rate is required.
+          additionalProperties: { type: string, pattern: '^[0-9]*\.?[0-9]+$' }
+          examples: [{ "input": "0.35", "output": "0.90" }]
+        effective_from:
+          type: string
+          format: date-time
+          description: Defaults to now. Backdating beyond 365 days is refused.
+        effective_to: { type: string, format: date-time }
+        source:
+          type: string
+          description: Where the rate came from, so a disputed line item is traceable.
+
+    Price:
+      type: object
+      required: [id, tenant_id, provider, model, rates_usd_per_million, currency, effective_from, scope]
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        region: { type: string }
+        rates_usd_per_million:
+          type: object
+          additionalProperties: { type: string }
+        currency: { type: string, enum: [USD] }
+        effective_from: { type: string, format: date-time }
+        effective_to: { type: string, format: date-time }
+        source: { type: string }
+        scope:
+          type: string
+          enum: [tenant, published]
+          description: Whether this is your own override or the published rate it shadows.
 
     Problem:
       type: object

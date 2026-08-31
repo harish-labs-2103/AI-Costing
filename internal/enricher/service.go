@@ -19,13 +19,22 @@ import (
 	"github.com/harish-labs-2103/AI-Costing/internal/cost"
 	"github.com/harish-labs-2103/AI-Costing/internal/observability"
 	"github.com/harish-labs-2103/AI-Costing/internal/pricing"
+	"github.com/harish-labs-2103/AI-Costing/internal/score"
 	"github.com/harish-labs-2103/AI-Costing/internal/span"
 )
 
-// Store is the write side, as this package needs it. One method: hand it a
-// batch, it durably stores the batch or returns an error.
+// Store is the write side, as this package needs it.
 type Store interface {
 	WriteRecords(ctx context.Context, records []cost.Record) error
+}
+
+// ScoreStore is the quality write side.
+//
+// Separate from Store and optional: a deployment that has not turned quality
+// on should not have to supply one, and inline scores are a side channel on
+// the span rather than part of costing it.
+type ScoreStore interface {
+	WriteScores(ctx context.Context, scores []score.Score) error
 }
 
 // PriceResolver is the pricing lookup, as this package needs it.
@@ -51,6 +60,7 @@ var ErrQueueFull = errors.New("enricher: intake queue is full")
 type Service struct {
 	prices PriceResolver
 	store  Store
+	scores ScoreStore
 	cfg    config.Enricher
 	log    *slog.Logger
 	m      *observability.Metrics
@@ -62,6 +72,12 @@ type Service struct {
 	// shedding load upstream. Short: the collector retries, the client does
 	// not, and holding an HTTP request open helps nobody.
 	enqueueTimeout time.Duration
+}
+
+// WithScoreStore enables extraction of scores carried inline on spans.
+func (s *Service) WithScoreStore(store ScoreStore) *Service {
+	s.scores = store
+	return s
 }
 
 // New builds the service. Run must be called for anything to be written.
@@ -100,15 +116,31 @@ func (s *Service) Enrich(ctx context.Context, sp span.Span) (cost.Record, error)
 		return cost.Record{}, err
 	}
 
+	rateCardAge := s.prices.SnapshotAge()
+	if s.m != nil {
+		// Feed the gauge from the value we already have. Registering a gauge
+		// and never setting it is worse than not having one: it reads zero
+		// forever, and an operator watching for a stuck rate card sees a
+		// permanently fresh one.
+		s.m.PriceCacheAge.Set(rateCardAge.Seconds())
+	}
+
 	rec := cost.Record{
 		Span:          sp,
 		Attribution:   baggage,
 		EnrichedAt:    start,
-		RateCardAge:   s.prices.SnapshotAge(),
+		RateCardAge:   rateCardAge,
 		SchemaVersion: cost.SchemaVersion,
 	}
 
-	key := pricing.Key{Provider: sp.Provider, Model: sp.BillingModel(), Region: sp.Region}
+	// The tenant is part of the pricing key: a customer's own rate for a
+	// self-hosted model, or a negotiated rate, applies to them and nobody else.
+	key := pricing.Key{
+		TenantID: baggage.TenantID,
+		Provider: sp.Provider,
+		Model:    sp.BillingModel(),
+		Region:   sp.Region,
+	}
 	price, err := s.prices.Resolve(ctx, key, sp.StartTime)
 	if err != nil {
 		if !errors.Is(err, pricing.ErrPriceNotFound) {
@@ -166,8 +198,32 @@ func (s *Service) Submit(ctx context.Context, spans []span.Span) (accepted, reje
 			return accepted, rejected, qErr
 		}
 		accepted++
+
+		s.recordInlineScores(ctx, rec)
 	}
 	return accepted, rejected, nil
+}
+
+// recordInlineScores writes any scores the span carried on itself.
+//
+// Best effort and out of band: a failure here is logged and never propagated.
+// The span is already accepted and its cost is already queued, and losing a
+// quality annotation is not worth rejecting spend data over.
+func (s *Service) recordInlineScores(ctx context.Context, rec cost.Record) {
+	if s.scores == nil {
+		return
+	}
+	inline := score.FromAttributes(
+		rec.Attribution.TenantID, rec.Span.TraceID, rec.Span.SpanID,
+		rec.Span.Attributes, rec.Span.EndTime,
+	)
+	if len(inline) == 0 {
+		return
+	}
+	if err := s.scores.WriteScores(ctx, inline); err != nil {
+		s.log.WarnContext(ctx, "inline scores were not stored; the span and its cost were",
+			"error", err, "scores", len(inline), "trace_id", rec.Span.TraceID)
+	}
 }
 
 func (s *Service) enqueue(ctx context.Context, rec cost.Record) error {

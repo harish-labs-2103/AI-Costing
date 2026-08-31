@@ -89,3 +89,42 @@ tbody tr:last-child td { border-bottom: none; }
   background: var(--panel); color: var(--text);
 }
 .error code { color: var(--muted); font-size: 12px; }
+
+/* Quality */
+
+.warn-panel { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.warn-panel h2 { color: var(--warn); }
+
+.pill.best { color: var(--ok); border-color: var(--ok); }
+
+.spread {
+  position: relative; height: 8px; border-radius: 4px;
+  background: var(--panel-2); border: 1px solid var(--border);
+}
+.spread-band {
+  position: absolute; top: 0; bottom: 0;
+  background: var(--accent); opacity: 0.45; border-radius: 4px;
+}
+.spread-mean {
+  position: absolute; top: -2px; bottom: -2px; width: 2px;
+  background: var(--text); border-radius: 1px;
+}
+
+.scores { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.scores a {
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); text-decoration: none; font-size: 12px;
+}
+.scores a[data-active="true"] { color: var(--text); border-color: var(--accent); }
+.scores .label { color: var(--muted); font-size: 12px; margin-right: 2px; }
+
+.panel-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
+}
+.panel-head h2 { margin: 0; }
+
+code {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 4px; padding: 1px 5px; font-size: 12px;
+}

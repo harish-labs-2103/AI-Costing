@@ -47,21 +47,29 @@ fmt:
 	$(GO) fmt ./...
 	$(GO) mod tidy
 
+## check-versions: go.mod and the Dockerfiles must name the same Go version
+check-versions:
+	@./scripts/check-versions.sh
+
+## check-web-dates: dashboard date formatting must not depend on the runtime's timezone
+check-web-dates:
+	@./scripts/check-web-dates.sh
+
 ## vet: go vet, integration build tag included
 vet:
 	$(GO) vet ./...
 	$(GO) vet -tags=integration ./...
 
 ## check: what CI runs
-check: fmt vet lint test sdk-test
+check: check-versions check-web-dates fmt vet lint test sdk-test
 
 ## dev: bring up the whole local stack
 dev:
 	$(COMPOSE) up --build -d
 	@echo
-	@echo "  dashboard   http://localhost:3000"
-	@echo "  query api   http://localhost:8081"
-	@echo "  otlp intake http://localhost:4318 (collector) / :8080 (enricher)"
+	@echo "  dashboard   http://localhost:13000"
+	@echo "  query api   http://localhost:18081"
+	@echo "  otlp intake http://localhost:14318 (collector) / :18080 (enricher)"
 	@echo "  ingest key  dev-ingest-key"
 	@echo "  query key   dev-query-key"
 
@@ -79,8 +87,8 @@ dev-clean:
 
 ## migrate: apply migrations against the local stack
 migrate: $(BIN)/migrate
-	AICOST_POSTGRES_DSN=postgres://aicost:aicost@localhost:5432/aicost?sslmode=disable \
-	AICOST_CLICKHOUSE_ADDRS=localhost:9000 \
+	AICOST_POSTGRES_DSN=postgres://aicost:aicost@localhost:15432/aicost?sslmode=disable \
+	AICOST_CLICKHOUSE_ADDRS=localhost:19000 \
 	$(BIN)/migrate -seed-dev-tenant
 
 ## seed: send a handful of spans to the local stack
@@ -103,9 +111,53 @@ web-build:
 generate:
 	cd web && npm run generate:api
 
+## build-production: static binaries + the Next.js standalone bundle
+build-production:
+	@./scripts/build-production.sh
+
+## prod-migrate: apply the schema using the PM2 environment file
+prod-migrate: $(BIN)/migrate
+	@set -a; [ -f deploy/pm2/.env.production ] && . deploy/pm2/.env.production; set +a; \
+	 AICOST_ENV=$${AICOST_ENV:-production} $(BIN)/migrate
+
+## pm2-start: first run on a host
+pm2-start:
+	pm2 start deploy/pm2/ecosystem.config.js
+
+## pm2-reload: deploy a new build (zero downtime for the dashboard only)
+pm2-reload:
+	pm2 reload deploy/pm2/ecosystem.config.js --update-env
+
+## pm2-stop: stop every process, respecting the drain windows
+pm2-stop:
+	pm2 stop deploy/pm2/ecosystem.config.js
+
+## pm2-status: what is running
+pm2-status:
+	pm2 status
+
+## pm2-logs: follow the services
+pm2-logs:
+	pm2 logs aicost-enricher aicost-apiserver aicost-web --lines 100
+
+## pm2-persist: survive a host reboot
+pm2-persist:
+	pm2 save
+	@echo "run the command printed by 'pm2 startup' once, as root, to install the boot unit"
+
+## pm2-logrotate: install and configure log rotation
+pm2-logrotate:
+	pm2 install pm2-logrotate
+	pm2 set pm2-logrotate:max_size 100M
+	pm2 set pm2-logrotate:retain 14
+	pm2 set pm2-logrotate:compress true
+
 ## clean: remove build artefacts
 clean:
 	rm -rf $(BIN) coverage.out
 
-.PHONY: help build test test-integration cover lint fmt vet check dev dev-logs \
-        dev-down dev-clean migrate seed sdk-test sdk-build web-build generate clean
+.PHONY: help build test test-integration cover lint fmt vet check check-versions \
+        check-web-dates dev dev-logs \
+        dev-down dev-clean migrate seed sdk-test sdk-build web-build generate \
+        build-production prod-migrate pm2-start pm2-reload pm2-stop pm2-status \
+        pm2-logs pm2-persist pm2-logrotate clean

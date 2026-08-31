@@ -3,7 +3,10 @@ import "server-only";
 import type {
   BreakdownResponse,
   Problem,
+  QualityDimension,
+  QualityResponse,
   QueryParams,
+  ScoreNamesResponse,
   SummaryResponse,
   TimeseriesResponse,
 } from "./types";
@@ -12,7 +15,7 @@ import type {
 // a key in client JavaScript is a credential handed to every visitor, and it
 // reads the whole tenant's cost data.
 
-const BASE_URL = process.env.AICOST_API_URL ?? "http://localhost:8081";
+const BASE_URL = process.env.AICOST_API_URL ?? "http://localhost:18081";
 const API_KEY = process.env.AICOST_API_KEY ?? "";
 
 export class ApiError extends Error {
@@ -83,4 +86,17 @@ export function getTimeseries(params: QueryParams = {}): Promise<TimeseriesRespo
 
 export function getBreakdown(params: QueryParams): Promise<BreakdownResponse> {
   return get<BreakdownResponse>("/v1/costs/breakdown", params);
+}
+
+export interface QualityParams extends QueryParams {
+  name: string;
+  group_by?: QualityDimension[];
+}
+
+export function getQuality(params: QualityParams): Promise<QualityResponse> {
+  return get<QualityResponse>("/v1/quality/breakdown", params);
+}
+
+export function getScoreNames(params: QueryParams = {}): Promise<ScoreNamesResponse> {
+  return get<ScoreNamesResponse>("/v1/quality/names", params);
 }

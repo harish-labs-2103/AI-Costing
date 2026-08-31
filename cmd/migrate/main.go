@@ -64,7 +64,11 @@ func run(configPath, target, direction string, confirm, seed bool) error {
 		log.Info("postgres migrations complete", "applied", applied)
 
 		if seed {
-			if err := postgres.SeedDevTenant(ctx, pg, cfg.Env, "acme",
+			// os.Getenv, not cfg.Env. This is an interlock asking "did an
+			// operator deliberately declare this a development host", and
+			// config defaulting answers that question with "development" when
+			// nobody answered it at all.
+			if err := postgres.SeedDevTenant(ctx, pg, os.Getenv("AICOST_ENV"), "acme",
 				envOr("AICOST_DEV_INGEST_KEY", "dev-ingest-key"),
 				envOr("AICOST_DEV_QUERY_KEY", "dev-query-key")); err != nil {
 				return err

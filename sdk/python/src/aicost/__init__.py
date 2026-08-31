@@ -22,6 +22,18 @@ from .config import Config, ConfigError
 from .context import Baggage, current, scope, set_context
 from .decorators import agent, workflow
 from .redaction import FULL, HASHED, METADATA, Redactor
+from .scoring import (
+    BOOLEAN,
+    CATEGORICAL,
+    HEURISTIC,
+    HUMAN,
+    MODEL,
+    NUMERIC,
+    Score,
+    ScoringError,
+    record,
+    score,
+)
 
 if TYPE_CHECKING:  # import cost is paid only by type checkers, not at import time
     from opentelemetry.sdk.trace import TracerProvider
@@ -44,6 +56,16 @@ __all__ = [
     "METADATA",
     "HASHED",
     "FULL",
+    "score",
+    "record",
+    "Score",
+    "ScoringError",
+    "NUMERIC",
+    "BOOLEAN",
+    "CATEGORICAL",
+    "HUMAN",
+    "MODEL",
+    "HEURISTIC",
     "dropped_spans",
     "__version__",
     "WIRE_VERSION",
@@ -117,6 +139,18 @@ def shutdown() -> None:
         uninstall()
 
     _config, _buffer, _provider, _installed = None, None, None, []
+
+
+def _config_or_raise() -> Config:
+    """The active configuration, or a clear error.
+
+    Recording scores needs an endpoint and a key. Failing here names the actual
+    problem — init() was never called — rather than surfacing as a connection
+    error against the default localhost endpoint.
+    """
+    if _config is None:
+        raise ScoringError("aicost: init() must be called before recording scores")
+    return _config
 
 
 def dropped_spans() -> int:

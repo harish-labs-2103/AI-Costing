@@ -46,6 +46,15 @@ export function CostChart({
           const barHeight = value > 0 ? Math.max(ratio * height, 0.4) : 0;
           const unpriced = bucket.totals.unknown_spans > 0;
 
+          // One string, not two children. React refuses to render an array
+          // into a <title> — "Browsers treat all child Nodes of <title> tags as
+          // Text content" — and the result is a silently empty tooltip rather
+          // than an error, so every bar loses its label and nothing looks
+          // broken until you hover one.
+          const label =
+            `${shortDate(bucket.start, granularity)} — ${usd(bucket.totals.cost_usd)}` +
+            (unpriced ? ` (${bucket.totals.unknown_spans} unpriced)` : "");
+
           return (
             <rect
               key={bucket.start}
@@ -56,10 +65,7 @@ export function CostChart({
               fill={unpriced ? "var(--warn)" : "var(--accent)"}
               opacity={0.8}
             >
-              <title>
-                {`${shortDate(bucket.start, granularity)} — ${usd(bucket.totals.cost_usd)}`}
-                {unpriced ? ` (${bucket.totals.unknown_spans} unpriced)` : ""}
-              </title>
+              <title>{label}</title>
             </rect>
           );
         })}
@@ -67,7 +73,7 @@ export function CostChart({
 
       <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", fontSize: 12, marginTop: 6 }}>
         <span>{shortDate(buckets[0].start, granularity)}</span>
-        <span>peak {usd(String(peak))}</span>
+        <span>peak {usd(String(peak))} · times UTC</span>
         <span>{shortDate(buckets[buckets.length - 1].start, granularity)}</span>
       </div>
     </div>

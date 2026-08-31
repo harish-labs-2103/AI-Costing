@@ -80,6 +80,21 @@ linters:
             - pkg: "github.com/harish-labs-2103/AI-Costing/internal/storage"
               desc: "declare a Reader interface here and let storage implement it"
 
+        # score and ratecard are service packages like enricher and query, and
+        # the same rule applies: they declare the interfaces they need and let
+        # storage implement them, rather than reaching for a concrete store.
+        services-declare-their-own-stores:
+          files:
+            - "**/internal/score/**"
+            - "**/internal/ratecard/**"
+          deny:
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/storage"
+              desc: "declare a Store interface here and let storage implement it"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/enricher"
+              desc: "no package imports a sibling service package"
+            - pkg: "github.com/harish-labs-2103/AI-Costing/internal/query"
+              desc: "no package imports a sibling service package"
+
         # Storage implements interfaces declared by its consumers, so importing
         # pricing, query and httpx is expected and correct. What it must never
         # do is reach sideways into another store.

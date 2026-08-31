@@ -40,6 +40,12 @@ FEATURE = "aicost.feature"
 USER_ID = "aicost.user_id"
 LABEL_PREFIX = "aicost.label."
 
+# Quality scores carried on the span itself, for checks that run inside the
+# same request and already know their verdict when the span closes.
+SCORE_PREFIX = "aicost.score."
+SCORE_KIND_SUFFIX = ".kind"
+SCORE_SOURCE_SUFFIX = ".source"
+
 STREAMING = "aicost.streaming"
 USAGE_SOURCE = "aicost.usage.source"
 SDK_VERSION = "aicost.sdk.version"

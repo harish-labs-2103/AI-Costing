@@ -1,7 +1,11 @@
 package observability
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -107,3 +111,50 @@ func (m *Metrics) Handler() http.Handler {
 
 // Registry exposes the registry for tests and for additional collectors.
 func (m *Metrics) Registry() *prometheus.Registry { return m.registry }
+
+// ServeMetrics runs the Prometheus scrape endpoint on its own listener until
+// ctx is cancelled.
+//
+// Separate from the service's main port, deliberately. The enricher's main
+// port accepts OTLP from customer collectors and therefore faces outward;
+// serving /metrics there publishes queue depths, drop counters and per-provider
+// call volumes to anyone who can reach the ingest endpoint, with no
+// authentication in front of it. A scrape endpoint belongs on an interface only
+// the operator can reach.
+//
+// An empty addr disables it. A listener that fails to bind is logged loudly and
+// does not stop the service: losing observability is bad, and taking the
+// pipeline down in protest is worse.
+func ServeMetrics(ctx context.Context, addr string, m *Metrics, log *slog.Logger) {
+	if addr == "" || m == nil {
+		return
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", m.Handler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	log.Info("metrics listening", "addr", addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("metrics listener stopped; the service continues without a scrape endpoint",
+			"addr", addr, "error", err)
+	}
+}

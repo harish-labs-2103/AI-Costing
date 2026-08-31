@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Go 1.24+, Docker, Node 20+, Python 3.9+. Nothing else — every workflow below is
+Go 1.25+, Docker, Node 20+, Python 3.9+. Nothing else — every workflow below is
 a `make` target.
 
 ## The whole stack
@@ -16,13 +16,35 @@ dashboard; applies migrations; seeds a development tenant.
 
 | | |
 |---|---|
-| Dashboard | http://localhost:3000 |
-| Query API | http://localhost:8081 |
-| OTLP intake (collector) | http://localhost:4318 |
-| OTLP intake (direct) | http://localhost:8080 |
-| Metrics | http://localhost:9090/metrics |
+| Dashboard | http://localhost:13000 |
+| Query API | http://localhost:18081 |
+| OTLP intake (collector) | http://localhost:14318 |
+| OTLP intake (direct) | http://localhost:18080 |
+| Metrics | http://localhost:19090/metrics |
 | Ingest key | `dev-ingest-key` |
 | Query key | `dev-query-key` |
+
+**Why the unusual port numbers?** Every host port is the conventional one plus
+10000 — Postgres on 15432, the enricher on 18080, the dashboard on 13000. A
+machine worth developing this on is already running a Postgres on 5432 and two
+or three web servers on 3000-3005, and a stack that refuses to start on a fresh
+checkout is a bad first impression. Keeping the last four digits makes the
+mapping readable at a glance.
+
+Only the host side moves. Inside the compose network the services still reach
+each other on the standard ports.
+
+Any of them can be overridden if the defaults collide too:
+
+```bash
+AICOST_POSTGRES_PORT=25432 AICOST_WEB_PORT=3300 make dev
+```
+
+The full set is `AICOST_POSTGRES_PORT`, `AICOST_CLICKHOUSE_PORT`,
+`AICOST_CLICKHOUSE_HTTP_PORT`, `AICOST_ENRICHER_PORT`,
+`AICOST_ENRICHER_METRICS_PORT`, `AICOST_APISERVER_PORT`, `AICOST_WEB_PORT`,
+`AICOST_OTLP_HTTP_PORT` and `AICOST_OTLP_GRPC_PORT`. Pass the same values to
+`make dev-down`, which reads the same file.
 
 The seeded keys only exist because `AICOST_ENV=development`. `SeedDevTenant`
 refuses to run in any other environment — a known credential that reaches a
@@ -43,7 +65,7 @@ Or point a real application at it:
 import aicost
 from openai import OpenAI
 
-aicost.init(endpoint="http://localhost:8080", api_key="dev-ingest-key")
+aicost.init(endpoint="http://localhost:18080", api_key="dev-ingest-key")
 
 client = OpenAI()
 
@@ -59,10 +81,45 @@ def ask(question: str):
 
 ```bash
 curl -s -H "Authorization: Bearer dev-query-key" \
-  "http://localhost:8081/v1/costs/summary" | jq
+  "http://localhost:18081/v1/costs/summary" | jq
 
 curl -s -H "Authorization: Bearer dev-query-key" \
-  "http://localhost:8081/v1/costs/breakdown?group_by=model&group_by=agent" | jq
+  "http://localhost:18081/v1/costs/breakdown?group_by=model&group_by=agent" | jq
+```
+
+## Custom models and quality
+
+The dev tenant has an admin key only if you create one; the seed makes ingest
+and query keys. To try the rate card API:
+
+```bash
+HASH=$(printf 'dev-admin-key' | sha256sum | cut -d' ' -f1)
+docker exec aicost-postgres-1 psql -U aicost -d aicost -c \
+  "INSERT INTO api_keys (id,tenant_id,key_hash,name,scope)
+   VALUES ('acme-admin','acme',decode('$HASH','hex'),'dev admin','admin')
+   ON CONFLICT (id) DO NOTHING;"
+
+curl -X POST http://localhost:18081/v1/pricing \
+  -H "Authorization: Bearer dev-admin-key" -H "Content-Type: application/json" \
+  -d '{"provider":"acme-internal","model":"llama-3-70b-finetuned",
+       "rates_usd_per_million":{"input":"0.35","output":"0.90"}}'
+```
+
+A price published through the API server reaches the enricher on its next rate
+card reload. The enricher also reloads on a pricing miss, at most once every
+15 seconds, so a newly published rate takes effect while you are still looking
+at the terminal rather than at the next five-minute TTL.
+
+Scores go to the ingest service and are read from the query service:
+
+```bash
+curl -X POST http://localhost:18080/v1/scores \
+  -H "Authorization: Bearer dev-ingest-key" -H "Content-Type: application/json" \
+  -d '{"scores":[{"trace_id":"<trace>","span_id":"<span>",
+        "name":"helpfulness","kind":"numeric","value":0.82,"source":"model"}]}'
+
+curl -H "Authorization: Bearer dev-query-key" \
+  "http://localhost:18081/v1/quality/breakdown?name=helpfulness&group_by=model" | jq
 ```
 
 ## Tests
@@ -118,10 +175,15 @@ restart per mistake is how a deploy window disappears.
 
 Nothing in this repository calls `os.Getenv` at the point of use.
 
+## Deploying
+
+For a single host, see [production-pm2.md](production-pm2.md). For containers,
+the Dockerfiles in `deploy/docker/` build the same binaries.
+
 ## Common problems
 
 **Dashboard shows nothing.** Check the enricher accepted the spans:
-`curl localhost:9090/metrics | grep spans_`. `spans_rejected_total` with
+`curl localhost:19090/metrics | grep spans_`. `spans_rejected_total` with
 `reason="no_tenant"` means the ingest key was missing.
 
 **Everything is "unpriced".** The model has no rate card entry. Look for

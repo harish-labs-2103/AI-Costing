@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	collectorpb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -23,6 +24,7 @@ import (
 	"github.com/harish-labs-2103/AI-Costing/internal/config"
 	"github.com/harish-labs-2103/AI-Costing/internal/cost"
 	"github.com/harish-labs-2103/AI-Costing/internal/httpx"
+	"github.com/harish-labs-2103/AI-Costing/internal/observability"
 	"github.com/harish-labs-2103/AI-Costing/internal/pricing"
 	"github.com/harish-labs-2103/AI-Costing/internal/span"
 )
@@ -459,5 +461,22 @@ func TestHexIDsToBase64_LeavesBase64AndOtherFieldsAlone(t *testing.T) {
 	body := []byte(`{"traceId":"CvdlGRbNQ92ESOshHIAxnA==","spanId":"t61rcWkgMzE=","other":"deadbeef"}`)
 	if got := string(hexIDsToBase64(body)); got != string(body) {
 		t.Errorf("base64 ids were rewritten:\n got %s\nwant %s", got, body)
+	}
+}
+
+func TestEnrich_ReportsRateCardStalenessToTheGauge(t *testing.T) {
+	// A registered gauge that is never set reads zero forever, and an operator
+	// watching for a stuck rate card sees a permanently fresh one.
+	metrics := observability.NewMetrics()
+	svc := New(fakeResolver{price: testPrice(), age: 90 * time.Second},
+		&fakeStore{}, testConfig(), quietLogger(), metrics)
+
+	if _, err := svc.Enrich(context.Background(), testSpan()); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+
+	got := testutil.ToFloat64(metrics.PriceCacheAge)
+	if got != 90 {
+		t.Fatalf("rate_card_age_seconds = %v, want 90", got)
 	}
 }

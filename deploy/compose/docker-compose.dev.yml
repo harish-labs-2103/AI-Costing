@@ -6,6 +6,22 @@
 # dashboard, applies migrations, and seeds a development tenant with the keys
 # below. Point an SDK at http://localhost:4318 (collector) or
 # http://localhost:8080 (enricher directly) and spend appears in the dashboard.
+#
+# Every published port is overridable, because a developer machine that already
+# runs a Postgres — which is most of them — would otherwise fail to bind and the
+# only fix would be editing a tracked file:
+#
+#   AICOST_POSTGRES_PORT=5432 make dev
+#
+# The defaults are the conventional port plus 10000 — 5432 becomes 15432, 8080
+# becomes 18080 — because a developer machine that is worth deploying this on
+# is already running a Postgres, a Redis and two or three web servers on the
+# obvious numbers. Keeping the last four digits makes the mapping readable at a
+# glance, and colliding with nothing means `make dev` works on a fresh checkout
+# without anyone reading this comment first.
+#
+# Only the host side moves. Inside the compose network the services still talk
+# to each other on the standard ports, so nothing else in the stack changes.
 
 name: aicost
 
@@ -18,17 +34,25 @@ services:
       CLICKHOUSE_PASSWORD: ""
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
-      - "8123:8123"   # HTTP
-      - "9000:9000"   # native
+      - "${AICOST_CLICKHOUSE_HTTP_PORT:-18123}:8123"   # HTTP
+      - "${AICOST_CLICKHOUSE_PORT:-19000}:9000"       # native
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      # 127.0.0.1, not localhost. ClickHouse cannot bind [::] in this
+      # container ("Address family for hostname not supported"), so it listens
+      # on IPv4 only — while `localhost` resolves to ::1 first and the probe
+      # gets connection refused against a server that is up and serving.
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8123/ping"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 12
+      # The entrypoint creates the user and database against a temporary server
+      # before starting the real one. Without a start_period those seconds
+      # count as failures and eat the retry budget.
+      start_period: 40s
 
   postgres:
     image: postgres:16-alpine
@@ -37,14 +61,15 @@ services:
       POSTGRES_USER: aicost
       POSTGRES_PASSWORD: aicost
     ports:
-      - "5432:5432"
+      - "${AICOST_POSTGRES_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aicost -d aicost"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 12
+      start_period: 20s
 
   # Runs to completion before the services start. Migrations are a job, never
   # something a service does on boot: two replicas booting together would race
@@ -80,8 +105,8 @@ services:
       AICOST_ENRICHER_BATCH_SIZE: "100"
       AICOST_ENRICHER_FLUSH_INTERVAL: "1s"
     ports:
-      - "8080:8080"
-      - "9090:9090"
+      - "${AICOST_ENRICHER_PORT:-18080}:8080"
+      - "${AICOST_ENRICHER_METRICS_PORT:-19090}:9090"
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -96,7 +121,7 @@ services:
       AICOST_POSTGRES_DSN: postgres://aicost:aicost@postgres:5432/aicost?sslmode=disable
       AICOST_CLICKHOUSE_ADDRS: clickhouse:9000
     ports:
-      - "8081:8081"
+      - "${AICOST_APISERVER_PORT:-18081}:8081"
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -111,8 +136,8 @@ services:
       AICOST_ENDPOINT: http://enricher:8080
       AICOST_API_KEY: dev-ingest-key
     ports:
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "${AICOST_OTLP_GRPC_PORT:-14317}:4317"   # OTLP gRPC
+      - "${AICOST_OTLP_HTTP_PORT:-14318}:4318"   # OTLP HTTP
     depends_on:
       - enricher
 
@@ -120,18 +145,35 @@ services:
     image: node:20-alpine
     working_dir: /app
     command: sh -c "npm install --no-audit --no-fund && npm run dev"
+
+    # Runs as the host user, not root.
+    #
+    # The source is bind-mounted, so whatever this container writes appears on
+    # the host with the container's ownership. As root it left a root-owned
+    # .next behind and the next `npm run build` on the host died with EACCES on
+    # a file the developer did not own — and could not delete without docker.
+    #
+    # Override on a host whose user is not 1000:
+    #   DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) make dev
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
+
     environment:
       AICOST_API_URL: http://apiserver:8081
       AICOST_API_KEY: dev-query-key
+      # A non-root user in this image has no home directory, and npm needs
+      # somewhere writable for its cache and logs.
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+      # Its own build directory, so `npm run build` on the host does not
+      # overwrite the manifests this dev server is serving from.
+      NEXT_DIST_DIR: .next-dev
     volumes:
       - ../../web:/app
-      - web-node-modules:/app/node_modules
     ports:
-      - "3000:3000"
+      - "${AICOST_WEB_PORT:-13000}:3000"
     depends_on:
       - apiserver
 
 volumes:
   clickhouse-data:
   postgres-data:
-  web-node-modules:

@@ -96,6 +96,28 @@ func (c *Cache) Run(ctx context.Context) {
 	}
 }
 
+// RefreshIfStalerThan reloads the rate card only if the served snapshot is
+// older than d, and reports whether it did.
+//
+// This is what makes a newly published price take effect in a process that did
+// not handle the write. Each service holds its own in-memory snapshot, so an
+// operator who adds a rate through the API server would otherwise watch the
+// enricher keep recording spans as unpriced until its TTL happened to elapse —
+// and would reasonably conclude the write had failed.
+//
+// The interval is the stampede guard. A model that genuinely has no price
+// misses on every span, and without a floor each of those would issue its own
+// query.
+func (c *Cache) RefreshIfStalerThan(ctx context.Context, d time.Duration) (bool, error) {
+	if c.Age() < d {
+		return false, nil
+	}
+	if err := c.Refresh(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Age is how long ago the served snapshot was loaded. Exported so the enricher
 // can surface staleness on enriched spans rather than hiding it.
 func (c *Cache) Age() time.Duration {

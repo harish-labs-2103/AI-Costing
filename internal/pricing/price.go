@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,6 +57,79 @@ func USDPerMillion(usd float64) Rate {
 // USD renders the rate as dollars per million tokens, for display and logs.
 func (r Rate) USD() float64 { return float64(r) / float64(NanosPerUSD) }
 
+// MaxRateDecimals is the precision a Rate can hold: nanodollars.
+const MaxRateDecimals = 9
+
+// ParseUSDPerMillion parses a published rate written as a decimal string.
+//
+// A string, and not a float64, because this is the boundary where a rate
+// enters the system from a customer's request body. Decoding "0.075" into a
+// float and multiplying gives 74999999.99999999 nanodollars, and the whole
+// point of the integer representation is that the number a customer typed is
+// the number that ends up on their invoice.
+//
+// More than nine decimal places is rejected rather than rounded: silently
+// dropping precision from a rate someone deliberately typed is how a bill ends
+// up off by an amount nobody can account for.
+func ParseUSDPerMillion(s string) (Rate, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("%w: empty", ErrBadRate)
+	}
+
+	neg := false
+	switch s[0] {
+	case '-':
+		neg, s = true, s[1:]
+	case '+':
+		s = s[1:]
+	}
+	if neg {
+		return 0, fmt.Errorf("%w: %q is negative", ErrBadRate, s)
+	}
+
+	whole, frac, hasFrac := strings.Cut(s, ".")
+	if whole == "" && !hasFrac {
+		return 0, fmt.Errorf("%w: %q", ErrBadRate, s)
+	}
+	if whole == "" {
+		whole = "0"
+	}
+	if hasFrac && frac == "" {
+		return 0, fmt.Errorf("%w: %q ends in a decimal point", ErrBadRate, s)
+	}
+	if len(frac) > MaxRateDecimals {
+		return 0, fmt.Errorf("%w: %q has more than %d decimal places, which nanodollars cannot represent",
+			ErrBadRate, s, MaxRateDecimals)
+	}
+
+	digits := whole + frac + strings.Repeat("0", MaxRateDecimals-len(frac))
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, fmt.Errorf("%w: %q is not a decimal number", ErrBadRate, s)
+		}
+	}
+
+	v, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %q is out of range", ErrBadRate, s)
+	}
+	return Rate(v), nil
+}
+
+// FormatUSDPerMillion renders a rate as an exact decimal string, with no float
+// anywhere in the path. Round-trips through ParseUSDPerMillion.
+func (r Rate) FormatUSDPerMillion() string {
+	whole := int64(r) / NanosPerUSD
+	frac := int64(r) % NanosPerUSD
+	if frac == 0 {
+		return strconv.FormatInt(whole, 10)
+	}
+	digits := strconv.FormatInt(frac, 10)
+	digits = strings.Repeat("0", MaxRateDecimals-len(digits)) + digits
+	return strconv.FormatInt(whole, 10) + "." + strings.TrimRight(digits, "0")
+}
+
 func (r Rate) String() string { return fmt.Sprintf("$%.6f/1M", r.USD()) }
 
 // Sentinel errors owned by this package.
@@ -66,21 +140,46 @@ var (
 	ErrBadEffectivity      = errors.New("pricing: effective_to precedes effective_from")
 	ErrUnsupportedCurrency = errors.New("pricing: unsupported currency")
 	ErrOverlappingPrices   = errors.New("pricing: overlapping effective periods for the same key")
+	ErrBadRate             = errors.New("pricing: rate is not a valid decimal amount")
 )
 
-// Key identifies a rate card entry. Region is part of the key because Bedrock
-// and Azure charge differently for the same model in different regions.
+// Key identifies a rate card entry.
+//
+// Region is part of the key because Bedrock and Azure charge differently for
+// the same model in different regions. TenantID is part of it because a
+// customer's rate for their own fine-tune, and a negotiated enterprise rate,
+// must apply to that customer and nobody else.
 type Key struct {
+	// TenantID is empty for the published rate card, which applies to every
+	// tenant. A non-empty value is an override owned by one customer.
+	TenantID string
+
 	Provider span.Provider
 	Model    string
 	Region   string
 }
 
+// Global returns the same key against the published rate card.
+func (k Key) Global() Key {
+	k.TenantID = ""
+	return k
+}
+
+// Regionless returns the same key without a region.
+func (k Key) Regionless() Key {
+	k.Region = ""
+	return k
+}
+
 func (k Key) String() string {
-	if k.Region == "" {
-		return string(k.Provider) + "/" + k.Model
+	out := string(k.Provider) + "/" + k.Model
+	if k.Region != "" {
+		out += "@" + k.Region
 	}
-	return string(k.Provider) + "/" + k.Model + "@" + k.Region
+	if k.TenantID != "" {
+		return "tenant:" + k.TenantID + " " + out
+	}
+	return out
 }
 
 // Normalise canonicalises a key for lookup.
@@ -91,6 +190,9 @@ func (k Key) String() string {
 // customer using inference profiles — which is most of them — gets
 // ErrPriceNotFound and a zero-cost dashboard.
 func (k Key) Normalise() Key {
+	// The tenant id is an opaque identifier and is compared exactly; only
+	// surrounding whitespace is a transport artefact.
+	k.TenantID = strings.TrimSpace(k.TenantID)
 	k.Model = strings.ToLower(strings.TrimSpace(k.Model))
 	k.Region = strings.ToLower(strings.TrimSpace(k.Region))
 

@@ -62,6 +62,56 @@ export interface BreakdownResponse {
   groups: Group[];
 }
 
+export type QualityDimension =
+  | "model"
+  | "provider"
+  | "agent"
+  | "workflow"
+  | "customer"
+  | "environment";
+
+export interface QualityGroup {
+  key: string;
+  scored_spans: number;
+  mean_score: number;
+  min_score: number;
+  max_score: number;
+  /** Integer nanodollars, as a string. */
+  cost_nanos: string;
+  cost_usd: string;
+  input_tokens: number;
+  output_tokens: number;
+  /**
+   * What a point of quality costs on this group. Absent when the mean score is
+   * not positive — that is a question the data cannot answer, and the API
+   * omits it rather than sending a zero or an infinity to sort by.
+   */
+  cost_per_point_nanos?: string;
+  cost_per_point_usd?: string;
+}
+
+export interface QualityResponse {
+  name: string;
+  group_by: QualityDimension;
+  groups: QualityGroup[];
+}
+
+export interface ScoreName {
+  name: string;
+  kind: "numeric" | "boolean" | "categorical";
+  /**
+   * Whether a mean over this score means anything. Categorical scores are not
+   * averageable: the mean of "approved" and "refused" is not a number, and
+   * rendering it as 0.0% would report a model as having scored zero when
+   * nothing was measured on that scale.
+   */
+  averageable: boolean;
+}
+
+export interface ScoreNamesResponse {
+  names: ScoreName[];
+}
+
 /** RFC 7807 problem detail. One error shape for the whole API. */
 export interface Problem {
   type: string;

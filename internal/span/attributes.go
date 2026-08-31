@@ -59,12 +59,68 @@ var canonicalProvider = map[string]Provider{
 	"google.gemini":   ProviderGemini,
 }
 
+// MaxProviderLen bounds a custom provider name. Provider is stored in a
+// LowCardinality column, so the value is part of a dictionary that lives in
+// memory on every query.
+const MaxProviderLen = 64
+
 // ParseProvider resolves a gen_ai.system value to a Provider.
+//
+// A value that is not a known alias is kept as-is rather than discarded.
+// Customers run self-hosted models, fine-tunes and internal gateways, and
+// their spans carry a provider name we have never seen — "acme-internal",
+// "vllm", "together". Returning unknown for those threw away the only
+// identifier distinguishing one internal model host from another, and made
+// their pricing unaddressable.
+//
+// Custom names are constrained rather than trusted: lowercased, bounded, and
+// restricted to a conservative charset. The value reaches a pricing key, a
+// LowCardinality column and a JSON response, and none of those want arbitrary
+// bytes.
 func ParseProvider(s string) Provider {
-	if p, ok := canonicalProvider[strings.ToLower(strings.TrimSpace(s))]; ok {
+	v := strings.ToLower(strings.TrimSpace(s))
+	if v == "" {
+		return ProviderUnknown
+	}
+	if p, ok := canonicalProvider[v]; ok {
 		return p
 	}
-	return ProviderUnknown
+	if !validCustomProvider(v) {
+		return ProviderUnknown
+	}
+	return Provider(v)
+}
+
+// Custom reports whether p is a customer-defined provider rather than one of
+// the built-in adapters. Reconciliation against a provider's own billing API
+// is only possible for the built-ins.
+func (p Provider) Custom() bool {
+	if p == ProviderUnknown {
+		return false
+	}
+	_, builtin := canonicalProvider[string(p)]
+	return !builtin
+}
+
+func validCustomProvider(v string) bool {
+	if len(v) > MaxProviderLen {
+		return false
+	}
+	// Must start with a letter, so a name can never be read as a number and
+	// can never be empty-ish.
+	if v[0] < 'a' || v[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '.' || c == '-' || c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 var canonicalOperation = map[string]Operation{

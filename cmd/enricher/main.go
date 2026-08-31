@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -74,7 +73,8 @@ func run(configPath string) error {
 	}
 	go cache.Run(ctx)
 
-	svc := enricher.New(pricing.NewResolver(cache), ch, cfg.Enricher, log, metrics)
+	svc := enricher.New(pricing.NewResolver(cache), ch, cfg.Enricher, log, metrics).
+		WithScoreStore(ch)
 
 	// The writer outlives the signal context on purpose. On SIGTERM the HTTP
 	// server drains for up to ShutdownTimeout, and every request it is still
@@ -85,21 +85,11 @@ func run(configPath string) error {
 	writerDone := make(chan struct{})
 	go func() { defer close(writerDone); _ = svc.Run(writerCtx) }()
 
-	auth := postgres.NewTenantStore(pg)
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/traces", httpx.Chain(
-		enricher.NewReceiver(svc, log, metrics).Handler(),
-		httpx.MaxBytes(cfg.HTTP.MaxBodyBytes),
-		httpx.Authenticate(auth, httpx.ScopeIngest, log),
-	).ServeHTTP)
-	mux.HandleFunc("GET /healthz", httpx.Live())
-	mux.HandleFunc("GET /readyz", httpx.Ready(
-		httpx.Check{Name: "clickhouse", Probe: ch.Ping},
-		httpx.Check{Name: "postgres", Probe: pg.Ping},
-	))
-	mux.Handle("GET /metrics", metrics.Handler())
+	// Its own listener, on an operator-only interface. The mux below is
+	// reachable by every customer collector.
+	go observability.ServeMetrics(ctx, cfg.Telemetry.MetricsAddr, metrics, log)
 
-	handler := httpx.Chain(mux, httpx.RequestID(), httpx.Recover(log), httpx.AccessLog(log))
+	handler := routes(cfg, svc, ch, pg, log, metrics)
 
 	log.Info("starting", "version", version, "addr", cfg.HTTP.Addr, "config", cfg.Redacted())
 

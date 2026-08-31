@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+// MissRefreshInterval bounds how often a price miss may trigger a rate card
+// reload. Short enough that a newly published price is picked up while the
+// person who published it is still watching; long enough that an unpriced
+// model does not put a query on every span.
+const MissRefreshInterval = 15 * time.Second
+
 // Resolver answers "what did this model cost at this instant".
 //
 // It never guesses. A model with no rate card entry returns ErrPriceNotFound
@@ -22,28 +28,58 @@ func NewResolver(c *Cache) *Resolver { return &Resolver{cache: c} }
 
 // Resolve finds the price governing a call to key at time at.
 //
-// Resolution order, most specific first:
+// Most specific wins, in this order:
 //
-//  1. provider + model + region — the only correct answer for Bedrock/Azure
-//  2. provider + model, region-agnostic — how OpenAI and Anthropic publish
+//  1. the tenant's own rate for this model in this region
+//  2. the tenant's own rate for this model, any region
+//  3. the published rate for this model in this region
+//  4. the published rate for this model, any region
 //
-// Falling back from a regional miss to the global rate is safe in this
-// direction only: a region-specific row always wins if one exists.
+// The tenant ladder exists so a customer can price a model nobody else runs —
+// a fine-tune, a self-hosted Llama — and so a negotiated enterprise rate can
+// override the published one without either escaping to another tenant.
+//
+// The fallback only ever moves from specific to general. A regional row always
+// beats a region-agnostic one, and a tenant row always beats the published
+// one; nothing ever widens from a tenant to another tenant.
 func (r *Resolver) Resolve(ctx context.Context, k Key, at time.Time) (Price, error) {
 	if err := ctx.Err(); err != nil {
 		return Price{}, err
 	}
 	k = k.Normalise()
 
+	candidates := make([]Key, 0, 4)
+	if k.TenantID != "" {
+		if k.Region != "" {
+			candidates = append(candidates, k)
+		}
+		candidates = append(candidates, k.Regionless())
+	}
 	if k.Region != "" {
-		if p, ok := r.cache.Lookup(k, at); ok {
+		candidates = append(candidates, k.Global())
+	}
+	candidates = append(candidates, k.Global().Regionless())
+
+	for _, candidate := range candidates {
+		if p, ok := r.cache.Lookup(candidate, at); ok {
 			return p, nil
 		}
 	}
 
-	global := Key{Provider: k.Provider, Model: k.Model}
-	if p, ok := r.cache.Lookup(global, at); ok {
-		return p, nil
+	// A miss is the one reliable signal that this process's snapshot might be
+	// behind. Prices are published through the API server, which refreshes its
+	// own cache and cannot reach into this one, so without a reload here a
+	// customer who has just priced their self-hosted model watches spans keep
+	// arriving as unpriced and concludes the write failed.
+	//
+	// Bounded by MissRefreshInterval, so a model that genuinely has no price
+	// costs one query per interval rather than one per span.
+	if refreshed, err := r.cache.RefreshIfStalerThan(ctx, MissRefreshInterval); err == nil && refreshed {
+		for _, candidate := range candidates {
+			if p, ok := r.cache.Lookup(candidate, at); ok {
+				return p, nil
+			}
+		}
 	}
 
 	if !r.cache.Loaded() {

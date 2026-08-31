@@ -25,6 +25,7 @@ build/
 # Node
 node_modules/
 .next/
+.next-dev/
 out/
 *.tsbuildinfo
 
@@ -37,6 +38,13 @@ out/
 .env
 .env.local
 .env.*.local
+
+# The PM2 production environment file holds a database password and an API key.
+# Only the example is committed.
+deploy/pm2/.env.production
+
+# PM2 process logs
+/logs/
 
 # Editors and OS
 .DS_Store

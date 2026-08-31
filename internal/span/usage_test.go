@@ -2,6 +2,7 @@ package span
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -200,5 +201,47 @@ func TestApplyAttributes_NoTokenKeysMeansAbsentNotZero(t *testing.T) {
 	})
 	if s.Usage.Source != UsageAbsent {
 		t.Errorf("Usage.Source = %q, want %q", s.Usage.Source, UsageAbsent)
+	}
+}
+
+func TestParseProvider_KeepsCustomNames(t *testing.T) {
+	// Customers run self-hosted models, fine-tunes and internal gateways.
+	// Discarding the provider name made their spans unattributable to a host
+	// and their pricing unaddressable.
+	for _, name := range []string{"acme-internal", "vllm", "together.ai", "my_gateway", "ollama"} {
+		if got := ParseProvider(name); string(got) != name {
+			t.Errorf("ParseProvider(%q) = %q, want it preserved", name, got)
+		}
+		if !ParseProvider(name).Custom() {
+			t.Errorf("%q should report as a custom provider", name)
+		}
+	}
+}
+
+func TestParseProvider_BuiltInsStillCanonicalise(t *testing.T) {
+	if got := ParseProvider("aws_bedrock"); got != ProviderBedrock {
+		t.Errorf("ParseProvider(aws_bedrock) = %q, want %q", got, ProviderBedrock)
+	}
+	if ParseProvider("openai").Custom() {
+		t.Error("openai is built in, not custom; reconciliation depends on the distinction")
+	}
+}
+
+func TestParseProvider_RejectsValuesThatShouldNotReachAColumn(t *testing.T) {
+	// The value lands in a pricing key, a LowCardinality dictionary and a JSON
+	// response. None of those want arbitrary bytes.
+	for _, bad := range []string{
+		"",
+		"   ",
+		"9lives", // must start with a letter
+		"has space",
+		"semi;colon",
+		"quote'injection",
+		"newline\nvalue",
+		strings.Repeat("a", MaxProviderLen+1),
+	} {
+		if got := ParseProvider(bad); got != ProviderUnknown {
+			t.Errorf("ParseProvider(%q) = %q, want it rejected", bad, got)
+		}
 	}
 }
